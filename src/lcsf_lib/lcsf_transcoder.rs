@@ -284,8 +284,14 @@ fn fill_att_header(lcsf_mode: LcsfModeEnum, att_id: u16, att: &LcsfRawAtt) -> Ve
 
     match lcsf_mode {
         LcsfModeEnum::Small => {
-            // Smaller representation contract: 7-bit attribute id (MSb is the complexity flag), 8-bit payload size
-            debug_assert!(att_id <= 0x7F && att.payload_size <= 0xFF);
+            // Smaller representation contract: 7-bit attribute id (MSb is the complexity flag)
+            debug_assert!(att_id <= 0x7F);
+            // Payload size is runtime data, checked in release too since the 8-bit cast would truncate it
+            assert!(
+                att.payload_size <= 0xFF,
+                "payload size {} over 8 bits",
+                att.payload_size
+            );
             // Check if attribute has sub-attributes
             if att.has_subatt {
                 // Byte 1: Attribute id + MSb at 1
@@ -521,6 +527,17 @@ mod tests {
             ),
             vec![0x7f, 0x80, 0x02, 0x00]
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "payload size 256 over 8 bits")]
+    fn test_fill_att_header_oversize() {
+        let big_att = LcsfRawAtt {
+            has_subatt: false,
+            payload_size: 0x100,
+            payload: LcsfRawAttPayload::Data(vec![0; 0x100]),
+        };
+        fill_att_header(LcsfModeEnum::Small, 0x55, &big_att);
     }
 
     #[test]
