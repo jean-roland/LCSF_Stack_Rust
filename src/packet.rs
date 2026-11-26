@@ -217,19 +217,6 @@ mod tests {
         static ref BAD_FORMAT_MSG: Vec<u8> = vec![0x55, 0x01, 0x00, 0x05];
         static ref BAD_PROT_ID_MSG: Vec<u8> = vec![0x21, 0x01, 0x00, 0x00];
         static ref BAD_CMD_ID_MSG: Vec<u8> = vec![0x55, 0x01, 0x4c, 0x00];
-        static ref BAD_ATT_ID_MSG: Vec<u8> = vec![0x55,
-            0x01, 0x04, 0x09, // CC2
-            0x00, 0x01, 0x00, // SA1
-            0x01, 0x02, 0x00, 0x00, // SA2
-            0x02, 0x04, 0x00, 0x00, 0x00, 0x00, // SA3
-            0x03, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, // SA4
-            0x04, 0x01, 0x00, // SA5
-            0x0a, 0x05, 0x01, 0xf2, 0x05, 0x2a, 0x01, // SA11
-            0x0b, 0x04, 0xde, 0x8d, 0x27, 0x40, // SA12
-            0x0c, 0x08, 0x75, 0x17, 0x22, 0xaa, 0xfd, 0x90, 0x10, 0x40, // SA13
-            0x48, 0x01, 0x00, // Wrong att
-        ];
-        static ref EXTRA_ATT_MSG: Vec<u8> = vec![0x55, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00];
         static ref MISS_ATT_MSG: Vec<u8> = vec![0x55,
             0x01, 0x04, 0x05, // CC2
             0x00, 0x01, 0x00, // SA1
@@ -246,18 +233,24 @@ mod tests {
             0x03, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, // SA4
             0x04, 0x01, 0x00, // SA5
         ];
-        static ref BAD_SUBATT_ID_MSG: Vec<u8> = vec![0x55,
-            0x01, 0x07, 0x03, // CC5
-            0x01, 0x02, 0x11, 0x02, // SA2
-            0x8a, 0x02, // CA5
-            0x00, 0x01, 0x23, // CA5_SA1
-            0x01, 0x02, 0x0f, 0x20, // CA5_SA2
-            0x8b, 0x02, // CA6
-            0x01, 0x01, 0xa9, // BAD_CA6_SA1
-            0x8b, 0x01, // CA6_CA7
-            0x8a, 0x01, // CA7_CA8
-            0x03, 0x05, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, // CA8_SA4
+        // Forward compatibility messages, their unknown attributes are ignored
+        static ref UNKNOWN_ATT_MSG: Vec<u8> = vec![0x55,
+            0x01, 0x04, 0x0d, // CC2
+            0x00, 0x01, 0x00, // SA1
+            0x01, 0x02, 0xD0, 0x07, // SA2
+            0x02, 0x03, 0xa0, 0x86, 0x01, // SA3
+            0x03, 0x05, 0x05, 0x04, 0x03, 0x02, 0x01, // SA4
+            0x04, 0x04, 0x42, 0x6f, 0x62, 0x00, // SA5
+            0x48, 0x01, 0x00, // Unknown att
+            0x05, 0x01, 0x03, // SA6
+            0x07, 0x03, 0xef, 0x49, 0x02, // SA8
+            0x08, 0x05, 0x01, 0x02, 0x03, 0x04, 0x05, // SA9
+            0x09, 0x05, 0x50, 0x61, 0x75, 0x6c, 0x00, // SA10
+            0x0a, 0x05, 0x00, 0xf2, 0x05, 0x2a, 0x01, // SA11
+            0x0b, 0x04, 0xbd, 0x1b, 0xcf, 0x3f, // SA12
+            0x0c, 0x08, 0xea, 0x2e, 0x44, 0x54, 0xfb, 0x21, 0x09, 0x40, // SA13
         ];
+        static ref EXTRA_ATT_MSG: Vec<u8> = vec![0x55, 0x01, 0x01, 0x01, 0x00, 0x01, 0x00]; // SC2 with an attribute
         static ref EXTRA_SUBATT_MSG: Vec<u8> = vec![0x55,
             0x01, 0x07, 0x03, // CC5
             0x01, 0x02, 0x11, 0x02, // SA2
@@ -266,7 +259,7 @@ mod tests {
             0x01, 0x02, 0x0f, 0x20, // CA5_SA2
             0x8b, 0x03, // CA6
             0x00, 0x01, 0xa9, // CA6_SA1
-            0x01, 0x01, 0xa9, // Extra CA6 att
+            0x01, 0x01, 0xa9, // Unknown CA6 att
             0x8b, 0x01, // CA6_CA7
             0x8a, 0x01, // CA7_CA8
             0x03, 0x05, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, // CA8_SA4
@@ -413,12 +406,12 @@ mod tests {
                 }
             }
             3 => {
-                if *pkt == *ERR_UNK_ATT_MSG {
+                if *pkt == *ERR_MISS_ATT_MSG {
                     SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
                 }
             }
             4 => {
-                if *pkt == *ERR_TOO_MANY_ATT_MSG {
+                if *pkt == *ERR_WRONG_DATA_TYPE_MSG {
                     SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
                 }
             }
@@ -433,32 +426,32 @@ mod tests {
                 }
             }
             7 => {
-                if *pkt == *ERR_UNK_ATT_MSG {
-                    SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
-                }
-            }
-            8 => {
-                if *pkt == *ERR_TOO_MANY_ATT_MSG {
-                    SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
-                }
-            }
-            9 => {
-                if *pkt == *ERR_MISS_ATT_MSG {
-                    SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
-                }
-            }
-            10 => {
-                if *pkt == *ERR_WRONG_DATA_TYPE_MSG {
-                    SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
-                }
-            }
-            11 => {
                 if *pkt == *SC1_MSG {
                     SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
                 }
             }
-            12 => {
+            8 => {
                 if *pkt == *SC3_MSG {
+                    SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            9 => {
+                if *pkt == *CC1_MSG {
+                    SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            10 => {
+                if *pkt == *CC3_MSG_OUT {
+                    SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            11 => {
+                if *pkt == *CC4_MSG {
+                    SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            12 => {
+                if *pkt == *CC6_MSG_OUT {
                     SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
                 }
             }
@@ -468,17 +461,12 @@ mod tests {
                 }
             }
             14 => {
-                if *pkt == *CC3_MSG_OUT {
+                if *pkt == *SC1_MSG {
                     SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
                 }
             }
             15 => {
                 if *pkt == *CC4_MSG {
-                    SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
-                }
-            }
-            16 => {
-                if *pkt == *CC6_MSG_OUT {
                     SEND_TEST_STATUS.fetch_add(1, Ordering::SeqCst);
                 }
             }
@@ -569,35 +557,35 @@ mod tests {
         assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 2);
         core.receive_buff(&BAD_CMD_ID_MSG);
         assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 3);
-        core.receive_buff(&BAD_ATT_ID_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 4);
-        core.receive_buff(&EXTRA_ATT_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 5);
         core.receive_buff(&MISS_ATT_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 6);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 4);
         core.receive_buff(&BAD_DATA_TYPE_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 7);
-        core.receive_buff(&BAD_SUBATT_ID_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 8);
-        core.receive_buff(&EXTRA_SUBATT_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 9);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 5);
         core.receive_buff(&MISS_SUBATT_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 10);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 6);
         core.receive_buff(&BAD_SUBATT_DATA_TYPE_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 11);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 7);
 
         // Test valid packet
         core.receive_buff(&SC2_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 12);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 8);
         core.receive_buff(&SC3_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 13);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 9);
         core.receive_buff(&CC2_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 14);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 10);
         core.receive_buff(&CC3_MSG_IN);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 15);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 11);
         core.receive_buff(&CC5_MSG);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 16);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 12);
         core.receive_buff(&CC6_MSG_IN);
-        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 17);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 13);
+
+        // Test forward compatibility, unknown attributes are ignored
+        core.receive_buff(&UNKNOWN_ATT_MSG);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 14);
+        core.receive_buff(&EXTRA_ATT_MSG);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 15);
+        core.receive_buff(&EXTRA_SUBATT_MSG);
+        assert_eq!(SEND_TEST_STATUS.load(Ordering::SeqCst), 16);
     }
 }

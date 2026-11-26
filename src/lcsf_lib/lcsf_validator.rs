@@ -79,9 +79,11 @@ pub enum LcsfValidateErrorEnum {
     UnknownProtId = 0x00,
     /// Unknown command id
     UnknownCmdId = 0x01,
-    /// Unknown attribute id
+    /// Unknown attribute id, no longer returned: unknown attributes are ignored for forward compatibility
+    #[allow(dead_code)]
     UnknownAttId = 0x02,
-    /// Too many attributes received
+    /// Too many attributes received, no longer returned: extra attributes are ignored for forward compatibility
+    #[allow(dead_code)]
     TooManyAtt = 0x03,
     /// Missing mandatory attribute
     MissMandatoryAtt = 0x04,
@@ -124,17 +126,16 @@ fn validate_data_type(data_size: usize, data_type: LcsfDataType) -> bool {
 ///
 /// att_desc: attribute descriptor reference
 ///
-/// rx_att_arr: received (id, attribute) array reference
+/// rx_att_arr: received (id, attribute) array reference, unknown ids are ignored for forward compatibility
 ///
 fn validate_att_rec(
     att_id: u16,
     att_desc: &LcsfAttDesc,
     rx_att_arr: &[(u16, LcsfRawAtt)],
-) -> Result<(usize, LcsfValidAtt), LcsfValidateErrorEnum> {
+) -> Result<LcsfValidAtt, LcsfValidateErrorEnum> {
     let mut valid_att = LcsfValidAtt {
         payload: LcsfValidAttPayload::Data(Vec::new()),
     };
-    let mut local_payload_size: usize = 0; // To avoid de-structuring to get vec.len()
 
     // Check for attribute in received array
     let rx_att_map: HashMap<u16, LcsfRawAtt> = rx_att_arr.iter().cloned().collect();
@@ -144,7 +145,7 @@ fn validate_att_rec(
             if !att_desc.is_optional {
                 return Err(LcsfValidateErrorEnum::MissMandatoryAtt);
             } else {
-                return Ok((local_payload_size, valid_att));
+                return Ok(valid_att);
             }
         }
         Some(att) => att,
@@ -158,30 +159,14 @@ fn validate_att_rec(
         // Payload de-structuring
         if let LcsfRawAttPayload::SubattArr(rx_subatt_arr) = &rx_att.payload {
             valid_att.payload = LcsfValidAttPayload::SubattArr(Vec::new());
-            let mut subatt_count: usize = 0;
-
-            // Too many attributes case
-            if rx_subatt_arr.len() > att_desc.subatt_desc_arr.len() {
-                return Err(LcsfValidateErrorEnum::TooManyAtt);
-            }
             // Parse through the sub-descriptor list
             for (sub_id, sub_desc) in &att_desc.subatt_desc_arr {
                 // Process attribute
-                let (sub_payload_size, valid_subatt) =
-                    validate_att_rec(*sub_id, sub_desc, rx_subatt_arr)?;
-                // Count sub-attribute presence
-                if sub_payload_size > 0 {
-                    subatt_count += 1;
-                }
+                let valid_subatt = validate_att_rec(*sub_id, sub_desc, rx_subatt_arr)?;
                 // Add sub-attribute to array
                 if let LcsfValidAttPayload::SubattArr(valid_subatt_arr) = &mut valid_att.payload {
                     valid_subatt_arr.push(valid_subatt);
-                    local_payload_size += 1;
                 };
-            }
-            // Unrecognized attribute case
-            if subatt_count < rx_subatt_arr.len() {
-                return Err(LcsfValidateErrorEnum::UnknownAttId);
             }
         };
     } else {
@@ -198,10 +183,9 @@ fn validate_att_rec(
                 return Err(LcsfValidateErrorEnum::WrongAttDataType);
             }
             *valid_data = rx_data.clone();
-            local_payload_size = rx_data.len();
         };
     }
-    Ok((local_payload_size, valid_att))
+    Ok(valid_att)
 }
 
 /// Validate a received lcsf raw message
@@ -234,23 +218,11 @@ pub fn validate_msg(
     };
     // Note data
     valid_cmd.cmd_id = rx_msg.cmd_id;
-    // Check rx attributes array length
-    if rx_msg.att_arr.len() > cmd_desc.att_desc_arr.len() {
-        return Err(LcsfValidateErrorEnum::TooManyAtt);
-    }
-    // Validate attributes
-    let mut att_count = 0;
+    // Validate attributes, unknown ones are ignored for forward compatibility
     for (att_id, att_desc) in &cmd_desc.att_desc_arr {
-        let (att_size, valid_att) = validate_att_rec(*att_id, att_desc, &rx_msg.att_arr)?;
-        valid_cmd.att_arr.push(valid_att);
-        // Count attribute presence
-        if att_size > 0 {
-            att_count += 1;
-        }
-    }
-    // Unrecognized attribute case
-    if att_count < rx_msg.att_arr.len() {
-        return Err(LcsfValidateErrorEnum::UnknownAttId);
+        valid_cmd
+            .att_arr
+            .push(validate_att_rec(*att_id, att_desc, &rx_msg.att_arr)?);
     }
     Ok((valid_cmd, rx_msg.prot_id))
 }
@@ -553,17 +525,23 @@ mod tests {
             Ok(_) => panic!("validate_att_rec should have failed"),
             Err(err) => assert_eq!(err, LcsfValidateErrorEnum::WrongAttDataType),
         }
+        // Unknown sub-attributes are ignored, even more of them than described
         bad_att2[0].1.has_subatt = true;
+        let no_subatt = LcsfValidAtt {
+            payload: LcsfValidAttPayload::SubattArr(vec![LcsfValidAtt {
+                payload: LcsfValidAttPayload::Data(Vec::new()),
+            }]),
+        };
         match validate_att_rec(0x31, &att_desc_arr[1].1.subatt_desc_arr[1].1, &bad_att2) {
-            Ok(_) => panic!("validate_att_rec should have failed"),
-            Err(err) => assert_eq!(err, LcsfValidateErrorEnum::TooManyAtt),
+            Err(err) => panic!("validate_att_rec failed with error: {err:?}, but should not fail"),
+            Ok(valid_att) => assert_eq!(valid_att, no_subatt),
         }
         if let LcsfRawAttPayload::SubattArr(subatt_arr) = &mut bad_att2[0].1.payload {
             subatt_arr.remove(1);
         };
         match validate_att_rec(0x31, &att_desc_arr[1].1.subatt_desc_arr[1].1, &bad_att2) {
-            Ok(_) => panic!("validate_att_rec should have failed"),
-            Err(err) => assert_eq!(err, LcsfValidateErrorEnum::UnknownAttId),
+            Err(err) => panic!("validate_att_rec failed with error: {err:?}, but should not fail"),
+            Ok(valid_att) => assert_eq!(valid_att, no_subatt),
         }
         let bad_str = vec![(
             0x31,
@@ -590,7 +568,7 @@ mod tests {
                 Err(err) => {
                     panic!("decode_att_rec failed with error: {err:?}, but should not fail")
                 }
-                Ok((_, valid_att)) => assert_eq!(valid_att, TEST_VALID_CMD.att_arr[idx]),
+                Ok(valid_att) => assert_eq!(valid_att, TEST_VALID_CMD.att_arr[idx]),
             };
         }
     }
@@ -659,7 +637,31 @@ mod tests {
         bad_msg.cmd_id = 0x12;
         match validate_msg(&prot_desc_map, &bad_msg) {
             Ok(_) => panic!("validate_msg should fail"),
-            Err(err) => assert_eq!(err, LcsfValidateErrorEnum::TooManyAtt),
+            Err(err) => assert_eq!(err, LcsfValidateErrorEnum::MissMandatoryAtt),
+        }
+        // Unknown attributes are ignored, on a command without attributes too
+        let no_att_desc = LcsfProtDesc {
+            prot_ver: 1,
+            cmd_desc_arr: vec![(
+                0x12,
+                LcsfCmdDesc {
+                    att_desc_arr: Vec::new(),
+                },
+            )],
+        };
+        let no_att_desc_map: HashMap<u16, &LcsfProtDesc> = HashMap::from([(0xab, &no_att_desc)]);
+        match validate_msg(&no_att_desc_map, &bad_msg) {
+            Err(err) => panic!("validate_msg failed with error: {err:?}, but should not fail"),
+            Ok((valid_cmd, _)) => assert!(valid_cmd.att_arr.is_empty()),
+        }
+        let mut unknown_att_msg = TEST_RAW_MSG.clone();
+        unknown_att_msg
+            .att_arr
+            .insert(1, bad_msg.att_arr[0].clone());
+        unknown_att_msg.att_nb += 1;
+        match validate_msg(&prot_desc_map, &unknown_att_msg) {
+            Err(err) => panic!("validate_msg failed with error: {err:?}, but should not fail"),
+            Ok((valid_cmd, _)) => assert_eq!(valid_cmd, *TEST_VALID_CMD),
         }
         // Test valid
         match validate_msg(&prot_desc_map, &TEST_RAW_MSG) {
