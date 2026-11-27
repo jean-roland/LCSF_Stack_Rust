@@ -170,8 +170,10 @@ fn validate_att_rec(
             }
         };
     } else {
-        // Check data type
-        if !validate_data_type(rx_att.payload_size as usize, att_desc.data_type) {
+        // Check data type, a data attribute carries no sub-attributes
+        if rx_att.has_subatt
+            || !validate_data_type(rx_att.payload_size as usize, att_desc.data_type)
+        {
             return Err(LcsfValidateErrorEnum::WrongAttDataType);
         }
         // Note data and data size
@@ -559,6 +561,30 @@ mod tests {
             },
         )];
         match validate_att_rec(0x31, &att_desc_arr[1].1.subatt_desc_arr[1].1, &bad_str) {
+            Ok(_) => panic!("validate_att_rec should have failed"),
+            Err(err) => assert_eq!(err, LcsfValidateErrorEnum::WrongAttDataType),
+        }
+        // A data attribute sent with sub-attributes, its payload size is then their count
+        let subatt_on_data = vec![(
+            0x30,
+            LcsfRawAtt {
+                has_subatt: true,
+                payload_size: 1,
+                payload: LcsfRawAttPayload::SubattArr(vec![(
+                    0x01,
+                    LcsfRawAtt {
+                        has_subatt: false,
+                        payload_size: 1,
+                        payload: LcsfRawAttPayload::Data(vec![0x00]),
+                    },
+                )]),
+            },
+        )];
+        match validate_att_rec(
+            0x30,
+            &att_desc_arr[1].1.subatt_desc_arr[0].1,
+            &subatt_on_data,
+        ) {
             Ok(_) => panic!("validate_att_rec should have failed"),
             Err(err) => assert_eq!(err, LcsfValidateErrorEnum::WrongAttDataType),
         }
